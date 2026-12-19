@@ -745,8 +745,13 @@ install_linux() {
 #
 # The official Csound 7 macOS installer is produced by the "csound_builds"
 # workflow of the csound/csound repository on the "develop" branch (Csound 7).
-# It is uploaded as a workflow artifact named csound-7.*-macos* containing a
-# universal .pkg, which we install with macOS's "installer" command.
+# The .pkg artifact is named csound-7.*-macosx; the separate *-bundle artifact
+# only contains a framework bundle and no .pkg, so it must not be selected.
+# Artifacts are downloaded via the nightly.link mirror and installed with
+# macOS's "installer" command. Downloaded archives are checked for an actual
+# .pkg before installing, and the installer falls back to the next matching
+# artifact or an older successful workflow run if an artifact is empty or
+# otherwise unusable.
 #
 # GitHub Actions artifacts cannot be downloaded anonymously, so the archive is
 # fetched through the nightly.link mirror. Installation runs under sudo: an
@@ -759,6 +764,50 @@ install_linux() {
 #     cannot be verified independently. The mirror (nightly.link) serves the
 #     artifact bytes as produced by the workflow run.
 # ═══════════════════════════════════════════════════════════════════
+# try_macos_artifact NAME URL TAG
+#
+# Download and extract a macOS artifact, then look for a .pkg inside it.
+# Returns 0 and sets PKG when a .pkg was found; otherwise warns and returns 1.
+# Extracted data and archives live under TMP_DIR and are cleaned up on exit.
+try_macos_artifact() {
+    local name="$1" url="$2" tag="$3"
+    local zip_file="${TMP_DIR}/${tag}.zip"
+    local extract_dir="${TMP_DIR}/${tag}-extracted"
+    local candidate
+
+    PKG=""
+    info "Using artifact: ${name}"
+    verbose "Download URL: ${url}"
+    info "Downloading ${name}..."
+    if ! download_file "$url" "$zip_file"; then
+        warn "Failed to download ${name}."
+        return 1
+    fi
+    ok "Download complete: ${zip_file}"
+    if [[ ! -s "$zip_file" ]]; then
+        warn "Downloaded archive for ${name} is empty."
+        return 1
+    fi
+
+    mkdir -p "$extract_dir"
+    info "Extracting ${name}..."
+    if ! ditto -x -k "$zip_file" "$extract_dir"; then
+        warn "Failed to extract ${name}; the archive may be corrupted or empty."
+        return 1
+    fi
+
+    while IFS= read -r -d '' candidate; do
+        PKG="$candidate"
+        break
+    done < <(find "$extract_dir" -name '*.pkg' -type f -print0)
+
+    if [[ -z "$PKG" ]]; then
+        warn "No .pkg was found inside ${name}."
+        return 1
+    fi
+    return 0
+}
+
 install_macos() {
     require_command curl
     require_command mktemp
@@ -796,7 +845,7 @@ install_macos() {
     REPO="${CSOUND7_REPO:-csound/csound}"
     WORKFLOW="${CSOUND7_WORKFLOW:-csound_builds.yml}"
     BRANCH="${CSOUND7_MACOS_BRANCH:-develop}"
-    ARTIFACT_GLOB="${CSOUND7_MACOS_ASSET:-csound-7.*-macos*}"
+    ARTIFACT_GLOB="${CSOUND7_MACOS_ASSET:-csound-7.*-macosx}"
 
     # Use a token for the GitHub API queries when one is available (from the
     # environment, e.g. GITHUB_TOKEN on CI, or as a fallback from `gh auth
@@ -807,7 +856,7 @@ install_macos() {
     TMP_DIR=$(mktemp -d)
     trap 'rm -rf "$TMP_DIR"' EXIT
 
-    ZIP_FILE="${TMP_DIR}/macos.zip"
+    PKG=""
 
     if ((USE_RELEASE)); then
         # ─── Resolve the latest release ─────────────────────────────
@@ -835,10 +884,21 @@ install_macos() {
         info "Using release: ${RELEASE_TAG}"
         ARTIFACT_NAME="csound-macos-${RELEASE_TAG}.zip"
         DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARTIFACT_NAME}"
+
+        if ! try_macos_artifact "$ARTIFACT_NAME" "$DOWNLOAD_URL" "macos-release"; then
+            error "No .pkg was found inside ${ARTIFACT_NAME}."
+            error "The downloaded archive may be empty, corrupted, or missing a .pkg."
+            exit 1
+        fi
     else
-        # ─── Resolve the latest successful workflow run ─────────────
+        # ─── Resolve successful workflow run(s) ─────────────────────
+        # Try a few recent successful runs so an empty or broken artifact in
+        # the latest run does not make the installation fail.
         RUN_ID="${CSOUND7_MACOS_RUN_ID:-}"
-        if [[ -z "$RUN_ID" ]]; then
+        RUN_IDS=()
+        if [[ -n "$RUN_ID" ]]; then
+            RUN_IDS=("$RUN_ID")
+        else
             info "Looking for the latest successful ${WORKFLOW} run on branch '${BRANCH}' of ${REPO}..."
             RUNS_URL="https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/runs?branch=${BRANCH}&event=push&per_page=30"
             verbose "Runs URL: ${RUNS_URL}"
@@ -848,85 +908,82 @@ install_macos() {
                 api_error_hint
                 exit 1
             fi
-            RUN_ID=$(awk '
+            while IFS= read -r id; do
+                [[ -n "$id" ]] || continue
+                RUN_IDS+=("$id")
+                if (( ${#RUN_IDS[@]} >= 3 )); then
+                    break
+                fi
+            done < <(awk '
                 /^      "id":/          { id = $2; gsub(/[",]/, "", id) }
                 /^      "conclusion":/  { c = $2; gsub(/[",]/, "", c)
-                                          if (c == "success" && id != "") { print id; exit } }
+                                          if (c == "success" && id != "") { print id; id = "" } }
             ' "$TMP_DIR/runs.json")
-            if [[ -z "$RUN_ID" ]]; then
+            if (( ${#RUN_IDS[@]} == 0 )); then
                 error "No successful ${WORKFLOW} run found on branch '${BRANCH}' of ${REPO}."
                 error "Runs URL: ${RUNS_URL}"
                 exit 1
             fi
         fi
-        info "Using workflow run: ${RUN_ID}"
 
-        # ─── Resolve the matching artifact ──────────────────────────
-        ARTIFACT_NAME="${CSOUND7_MACOS_ARTIFACT:-}"
-        if [[ -z "$ARTIFACT_NAME" ]]; then
-            ARTIFACTS_URL="https://api.github.com/repos/${REPO}/actions/runs/${RUN_ID}/artifacts?per_page=100"
-            verbose "Artifacts URL: ${ARTIFACTS_URL}"
-            if ! github_api_get "$ARTIFACTS_URL" "$TMP_DIR/artifacts.json"; then
-                error "Failed to list the artifacts of run ${RUN_ID}."
-                error "URL: ${ARTIFACTS_URL}"
-                api_error_hint
-                exit 1
+        FOUND_PKG=false
+        for RUN_ID in "${RUN_IDS[@]}"; do
+            info "Using workflow run: ${RUN_ID}"
+
+            # ─── Resolve matching artifacts ─────────────────────────
+            ARTIFACT_NAMES=()
+            EXACT_ARTIFACT="${CSOUND7_MACOS_ARTIFACT:-}"
+            if [[ -n "$EXACT_ARTIFACT" ]]; then
+                ARTIFACT_NAMES=("$EXACT_ARTIFACT")
+            else
+                ARTIFACTS_URL="https://api.github.com/repos/${REPO}/actions/runs/${RUN_ID}/artifacts?per_page=100"
+                verbose "Artifacts URL: ${ARTIFACTS_URL}"
+                if ! github_api_get "$ARTIFACTS_URL" "$TMP_DIR/artifacts-${RUN_ID}.json"; then
+                    warn "Failed to list the artifacts of run ${RUN_ID}."
+                    continue
+                fi
+                while IFS= read -r name; do
+                    # intentional glob match against the artifact name
+                    # shellcheck disable=SC2254
+                    case "$name" in
+                        $ARTIFACT_GLOB)
+                            ARTIFACT_NAMES+=("$name")
+                            ;;
+                    esac
+                done < <(awk '
+                    /^      "name":/ { n = $0; sub(/^[^"]*"name": "/, "", n); sub(/",?$/, "", n) }
+                    /^      "expired":/ { e = $0; sub(/^[^"]*"expired": /, "", e); sub(/,?$/, "", e)
+                                          if (e == "false") print n }
+                ' "$TMP_DIR/artifacts-${RUN_ID}.json")
+                if (( ${#ARTIFACT_NAMES[@]} == 0 )); then
+                    warn "No artifact matching '${ARTIFACT_GLOB}' was found in run ${RUN_ID}."
+                    continue
+                fi
             fi
-            while IFS= read -r name; do
-                # intentional glob match against the artifact name
-                # shellcheck disable=SC2254
-                case "$name" in
-                    $ARTIFACT_GLOB)
-                        ARTIFACT_NAME="$name"
-                        break
-                        ;;
-                esac
-            done < <(awk '
-                /^      "name":/ { n = $0; sub(/^[^"]*"name": "/, "", n); sub(/",?$/, "", n) }
-                /^      "expired":/ { e = $0; sub(/^[^"]*"expired": /, "", e); sub(/,?$/, "", e)
-                                      if (e == "false") print n }
-            ' "$TMP_DIR/artifacts.json")
-            if [[ -z "$ARTIFACT_NAME" ]]; then
-                error "No artifact matching '${ARTIFACT_GLOB}' was found in run ${RUN_ID}."
-                exit 1
+
+            # ─── Download and validate candidates via nightly.link ──
+            # GitHub Actions artifacts cannot be downloaded anonymously, so the
+            # archive is fetched through the nightly.link mirror.
+            for i in "${!ARTIFACT_NAMES[@]}"; do
+                ARTIFACT_NAME="${ARTIFACT_NAMES[$i]}"
+                DOWNLOAD_URL="https://nightly.link/${REPO}/actions/runs/${RUN_ID}/${ARTIFACT_NAME}.zip"
+                if try_macos_artifact "$ARTIFACT_NAME" "$DOWNLOAD_URL" "macos-${RUN_ID}-${i}"; then
+                    FOUND_PKG=true
+                    break
+                fi
+                warn "Skipping ${ARTIFACT_NAME} and trying another artifact..."
+            done
+            if [ "$FOUND_PKG" = true ]; then
+                break
             fi
+            warn "No usable macOS artifact was found in run ${RUN_ID}."
+        done
+
+        if [ "$FOUND_PKG" != true ]; then
+            error "No .pkg was found in any artifact matching '${ARTIFACT_GLOB}'."
+            error "The downloaded artifact may be empty, corrupted, or missing a .pkg."
+            exit 1
         fi
-        info "Using artifact: ${ARTIFACT_NAME}"
-
-        # ─── Download via nightly.link ──────────────────────────────
-        # GitHub Actions artifacts cannot be downloaded anonymously, so the
-        # archive is fetched through the nightly.link mirror.
-        DOWNLOAD_URL="https://nightly.link/${REPO}/actions/runs/${RUN_ID}/${ARTIFACT_NAME}.zip"
-    fi
-
-    verbose "Download URL: ${DOWNLOAD_URL}"
-    info "Downloading ${ARTIFACT_NAME}..."
-    if ! download_file "$DOWNLOAD_URL" "$ZIP_FILE"; then
-        error "Failed to download ${ARTIFACT_NAME}"
-        error "URL: ${DOWNLOAD_URL}"
-        exit 1
-    fi
-    ok "Download complete: ${ZIP_FILE}"
-
-    # ─── Extract ────────────────────────────────────────────────────
-    EXTRACT_DIR="${TMP_DIR}/extracted"
-    mkdir -p "$EXTRACT_DIR"
-    info "Extracting ${ARTIFACT_NAME}..."
-    if ! ditto -x -k "$ZIP_FILE" "$EXTRACT_DIR"; then
-        error "Failed to extract ${ARTIFACT_NAME}"
-        exit 1
-    fi
-
-    # ─── Locate the .pkg ────────────────────────────────────────────
-    PKG=""
-    while IFS= read -r -d '' candidate; do
-        PKG="$candidate"
-        break
-    done < <(find "$EXTRACT_DIR" -name '*.pkg' -type f -print0)
-
-    if [[ -z "$PKG" ]]; then
-        error "No .pkg was found inside ${ARTIFACT_NAME}"
-        exit 1
     fi
 
     info "Package: $(basename "$PKG")"

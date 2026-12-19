@@ -123,11 +123,15 @@ Linux always installs from the latest build, so `--release` has no effect there.
 
 1. Looks up the latest successful `csound_builds` workflow run of
    `csound/csound` on the `develop` branch.
-2. Selects the artifact matching `csound-7.*-macos*`.
+2. Selects the artifact matching `csound-7.*-macosx` (the `*-bundle`
+   artifact does not contain a `.pkg` and is skipped).
 3. Downloads it through the anonymous [nightly.link](https://nightly.link)
    mirror (GitHub Actions artifacts require authentication otherwise).
-4. Extracts the `.pkg` and installs it with `sudo installer -pkg ... -target /`.
-5. Optionally installs risset.
+4. Checks that the downloaded archive is non-empty, extracts it, and verifies
+   that it contains a `.pkg`. If not, it tries other matching artifacts, and
+   then older successful workflow runs.
+5. Installs the `.pkg` with `sudo installer -pkg ... -target /`.
+6. Optionally installs risset.
 
 With `--release`, steps 1-3 are replaced by downloading
 `csound-macos-<tag>.zip` from the latest `csound/csound` release.
@@ -160,7 +164,7 @@ With `--release`, steps 2-4 are replaced by downloading
 | `CSOUND7_REPO`            | Depends on platform            | `owner/repo` providing the installer: `csound-plugins/csound-plugins` on Linux, `csound/csound` on macOS and Windows. |
 | `CSOUND7_WORKFLOW`        | `csound_builds.yml`            | Workflow whose artifacts are used (macOS, Windows). |
 | `CSOUND7_MACOS_BRANCH`    | `develop`                      | Branch of the workflow runs to use (macOS).   |
-| `CSOUND7_MACOS_ASSET`     | `csound-7.*-macos*`            | Glob of the artifact name to install (macOS). |
+| `CSOUND7_MACOS_ASSET`     | `csound-7.*-macosx`            | Glob of the artifact name to install (macOS). |
 | `CSOUND7_MACOS_RUN_ID`    | *(latest successful run)*      | Pin a specific workflow run (macOS).          |
 | `CSOUND7_MACOS_ARTIFACT`  | *(first match of the glob)*    | Pin a specific artifact name (macOS).         |
 | `CSOUND7_WINDOWS_BRANCH`  | `develop`                      | Branch of the workflow runs to use (Windows). |

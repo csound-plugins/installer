@@ -251,6 +251,139 @@ EOF
     grep -q 'Csound 7 installed to' "$root/quiet.out" || fail "quiet mode did not print the completion line"
 }
 
+# run_macos_artifact_fallback_smoke -> exercises macOS artifact selection and
+# validation on Linux using fake uname/sudo/curl/ditto. The first run has a
+# matching artifact whose archive contains no .pkg; the installer must reject
+# it, ignore the *-bundle artifact, and fall back to the next successful run.
+run_macos_artifact_fallback_smoke() {
+    local root="$WORK/macos-fallback-$RANDOM"
+    local fake="$root/fake" home="$root/home" fixtures="$root/fixtures"
+    local record="$root/curl.log" out="$root/out"
+    mkdir -p "$fake" "$home" "$fixtures/pkg-src" "$fixtures/empty-src/framework"
+
+    # Fixture archives: one without a .pkg, one with a .pkg.
+    printf 'library\n' > "$fixtures/empty-src/framework/lib.dylib"
+    ( cd "$fixtures/empty-src" && zip -qr "$fixtures/empty-pkg.zip" . )
+    printf 'pkg\n' > "$fixtures/pkg-src/Fake.pkg"
+    ( cd "$fixtures/pkg-src" && zip -qr "$fixtures/good.zip" Fake.pkg )
+
+    cat > "$fixtures/runs.json" <<'EOF'
+{
+  "total_count": 2,
+  "workflow_runs": [
+    {
+      "id": 111,
+      "conclusion": "success",
+    },
+    {
+      "id": 222,
+      "conclusion": "success",
+    }
+  ]
+}
+EOF
+    cat > "$fixtures/artifacts-111.json" <<'EOF'
+{
+  "total_count": 2,
+  "artifacts": [
+    {
+      "id": 1,
+      "name": "csound-7.0.0-macosx-bundle",
+      "expired": false
+    },
+    {
+      "id": 2,
+      "name": "csound-7.0.0-macosx",
+      "expired": false
+    }
+  ]
+}
+EOF
+    cat > "$fixtures/artifacts-222.json" <<'EOF'
+{
+  "total_count": 2,
+  "artifacts": [
+    {
+      "id": 3,
+      "name": "csound-7.0.0-macosx-bundle",
+      "expired": false
+    },
+    {
+      "id": 4,
+      "name": "csound-7.0.0-macosx",
+      "expired": false
+    }
+  ]
+}
+EOF
+
+    cat > "$fake/uname" <<'EOF'
+#!/usr/bin/env bash
+echo Darwin
+EOF
+    cat > "$fake/sudo" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    # Fake ditto: `ditto -x -k SRC DEST` extracts with unzip.
+    cat > "$fake/ditto" <<'EOF'
+#!/usr/bin/env bash
+while (($#)); do
+    case "$1" in
+        -x|-k) shift ;;
+        *) break ;;
+    esac
+done
+unzip -q "$1" -d "$2"
+EOF
+    cat > "$fake/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""; url=""
+while (($#)); do
+    case "$1" in
+        -o) out="$2"; shift 2 ;;
+        -*) shift ;;
+        *) url="$1"; shift ;;
+    esac
+done
+printf '%s\n' "$url" >> "$RECORD"
+case "$url" in
+    *'/actions/workflows/'*'/runs?'*) cp "$FIXTURES/runs.json" "$out" ;;
+    *'/actions/runs/111/artifacts'*) cp "$FIXTURES/artifacts-111.json" "$out" ;;
+    *'/actions/runs/222/artifacts'*) cp "$FIXTURES/artifacts-222.json" "$out" ;;
+    *'/runs/111/csound-7.0.0-macosx.zip') cp "$FIXTURES/empty-pkg.zip" "$out" ;;
+    *'/runs/222/csound-7.0.0-macosx.zip') cp "$FIXTURES/good.zip" "$out" ;;
+    *) echo "unexpected curl URL: $url" >&2; exit 1 ;;
+esac
+EOF
+    chmod +x "$fake/uname" "$fake/sudo" "$fake/ditto" "$fake/curl"
+
+    if ! env -i HOME="$home" PATH="$fake:/usr/bin:/bin" \
+        RECORD="$record" FIXTURES="$fixtures" \
+        SHELL=/bin/bash TERM=dumb \
+        setsid bash getcsound.sh --no-risset > "$out" 2>&1 </dev/null; then
+        cat "$out" >&2
+        fail "macOS artifact fallback smoke test failed"
+    fi
+
+    grep -q 'Using workflow run: 111' "$out" || fail "did not try the latest successful run"
+    grep -q 'Using workflow run: 222' "$out" || fail "did not fall back to the older successful run"
+    grep -q 'No .pkg was found inside csound-7.0.0-macosx' "$out" \
+        || fail "empty/no-pkg artifact was not rejected"
+    grep -q 'Package: Fake.pkg' "$out" || fail "did not locate the .pkg in the fallback artifact"
+    grep -q 'Csound installed successfully.' "$out" || fail "install did not complete"
+    if grep -q 'csound-7.0.0-macosx-bundle' "$record"; then
+        fail "the *-bundle artifact must not be downloaded"
+    fi
+}
+
+if command -v setsid >/dev/null 2>&1; then
+    echo "== macOS artifact validation and fallback =="
+    run_macos_artifact_fallback_smoke
+else
+    echo "   skipped: setsid not available to detach from the terminal"
+fi
+
 echo "== Linux install (user-local, non-interactive) =="
 run_linux_install_smoke
 
