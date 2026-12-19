@@ -125,8 +125,8 @@ Linux always installs from the latest build, so `--release` has no effect there.
    `csound/csound` on the `develop` branch.
 2. Selects the artifact matching `csound-7.*-macosx` (the `*-bundle`
    artifact does not contain a `.pkg` and is skipped).
-3. Downloads it through the anonymous [nightly.link](https://nightly.link)
-   mirror (GitHub Actions artifacts require authentication otherwise).
+3. Downloads it from the GitHub API when a token is available, falling back to
+   the anonymous [nightly.link](https://nightly.link) mirror.
 4. Checks that the downloaded archive is non-empty, extracts it, and verifies
    that it contains a `.pkg`. If not, it tries other matching artifacts, and
    then older successful workflow runs.

@@ -338,28 +338,35 @@ unzip -q "$1" -d "$2"
 EOF
     cat > "$fake/curl" <<'EOF'
 #!/usr/bin/env bash
-out=""; url=""
+out=""; url=""; auth=""
 while (($#)); do
     case "$1" in
         -o) out="$2"; shift 2 ;;
+        -H) auth="$2"; shift 2 ;;
         -*) shift ;;
         *) url="$1"; shift ;;
     esac
 done
-printf '%s\n' "$url" >> "$RECORD"
+printf '%s %s\n' "$auth" "$url" >> "$RECORD"
 case "$url" in
     *'/actions/workflows/'*'/runs?'*) cp "$FIXTURES/runs.json" "$out" ;;
     *'/actions/runs/111/artifacts'*) cp "$FIXTURES/artifacts-111.json" "$out" ;;
     *'/actions/runs/222/artifacts'*) cp "$FIXTURES/artifacts-222.json" "$out" ;;
+    *'/actions/artifacts/2/zip') cp "$FIXTURES/empty-pkg.zip" "$out" ;;
+    *'/actions/artifacts/4/zip') exit 22 ;;
     *'/runs/111/csound-7.0.0-macosx.zip') cp "$FIXTURES/empty-pkg.zip" "$out" ;;
     *'/runs/222/csound-7.0.0-macosx.zip') cp "$FIXTURES/good.zip" "$out" ;;
     *) echo "unexpected curl URL: $url" >&2; exit 1 ;;
 esac
 EOF
-    chmod +x "$fake/uname" "$fake/sudo" "$fake/ditto" "$fake/curl"
+    cat > "$fake/sleep" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    chmod +x "$fake/uname" "$fake/sudo" "$fake/ditto" "$fake/curl" "$fake/sleep"
 
     if ! env -i HOME="$home" PATH="$fake:/usr/bin:/bin" \
-        RECORD="$record" FIXTURES="$fixtures" \
+        RECORD="$record" FIXTURES="$fixtures" GH_TOKEN=testtoken \
         SHELL=/bin/bash TERM=dumb \
         setsid bash getcsound.sh --no-risset > "$out" 2>&1 </dev/null; then
         cat "$out" >&2
@@ -370,8 +377,14 @@ EOF
     grep -q 'Using workflow run: 222' "$out" || fail "did not fall back to the older successful run"
     grep -q 'No .pkg was found inside csound-7.0.0-macosx' "$out" \
         || fail "empty/no-pkg artifact was not rejected"
+    grep -q 'GitHub API download failed for csound-7.0.0-macosx; trying nightly.link' "$out" \
+        || fail "did not fall back to nightly.link after a GitHub API download failure"
     grep -q 'Package: Fake.pkg' "$out" || fail "did not locate the .pkg in the fallback artifact"
     grep -q 'Csound installed successfully.' "$out" || fail "install did not complete"
+    grep -q 'Bearer testtoken.*actions/artifacts/2/zip' "$record" \
+        || fail "artifact was not downloaded from the GitHub API with the token"
+    grep -q 'runs/222/csound-7.0.0-macosx.zip' "$record" \
+        || fail "nightly.link fallback was not used"
     if grep -q 'csound-7.0.0-macosx-bundle' "$record"; then
         fail "the *-bundle artifact must not be downloaded"
     fi

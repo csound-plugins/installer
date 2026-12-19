@@ -173,24 +173,33 @@ github_api_get() {
     curl -fsSL -o "$out" "$url"
 }
 
-# download_file URL OUTFILE
+# download_file URL OUTFILE [TOKEN]
 #
 # Download a large archive, showing a progress bar when stderr is a
 # terminal and staying silent otherwise (so CI logs stay clean).
 # Transient failures (dropped connections, brief nightly.link throttling) are
 # retried a few times with a linearly increasing delay.
+# When TOKEN is given, it is sent as a Bearer token (for GitHub API downloads).
 # Note: curl's -s (silent) suppresses --progress-bar, so the two
 # must not be combined.
 download_file() {
-    local url=$1 out=$2
+    local url=$1 out=$2 token="${3:-}"
     local attempt delay
     for ((attempt = 1; attempt <= 3; attempt++)); do
         if [[ -t 2 ]]; then
-            if curl -fL --progress-bar -o "$out" "$url"; then
+            if [[ -n "$token" ]]; then
+                if curl -fL --progress-bar -H "Authorization: Bearer ${token}" -o "$out" "$url"; then
+                    return 0
+                fi
+            elif curl -fL --progress-bar -o "$out" "$url"; then
                 return 0
             fi
         else
-            if curl -fsSL -o "$out" "$url"; then
+            if [[ -n "$token" ]]; then
+                if curl -fsSL -H "Authorization: Bearer ${token}" -o "$out" "$url"; then
+                    return 0
+                fi
+            elif curl -fsSL -o "$out" "$url"; then
                 return 0
             fi
         fi
@@ -753,10 +762,11 @@ install_linux() {
 # artifact or an older successful workflow run if an artifact is empty or
 # otherwise unusable.
 #
-# GitHub Actions artifacts cannot be downloaded anonymously, so the archive is
-# fetched through the nightly.link mirror. Installation runs under sudo: an
-# interactive terminal is used when available so that sudo can prompt for the
-# password, otherwise the install proceeds if sudo is passwordless.
+# GitHub Actions artifacts require authentication to download directly, so
+# the artifact is fetched from the GitHub API when a token is available, with
+# the nightly.link mirror as an anonymous fallback. Installation runs under
+# sudo: an interactive terminal is used when available so that sudo can prompt
+# for the password, otherwise the install proceeds if sudo is passwordless.
 #
 # Trust model:
 #   - The artifact is downloaded over HTTPS and installed unmodified.
@@ -764,24 +774,38 @@ install_linux() {
 #     cannot be verified independently. The mirror (nightly.link) serves the
 #     artifact bytes as produced by the workflow run.
 # ═══════════════════════════════════════════════════════════════════
-# try_macos_artifact NAME URL TAG
+# try_macos_artifact NAME URL TAG [API_URL]
 #
 # Download and extract a macOS artifact, then look for a .pkg inside it.
+# When API_URL is given and a GitHub token is available, the artifact is
+# downloaded directly from the GitHub API (which avoids depending on the
+# nightly.link mirror); URL is used as a fallback.
 # Returns 0 and sets PKG when a .pkg was found; otherwise warns and returns 1.
 # Extracted data and archives live under TMP_DIR and are cleaned up on exit.
 try_macos_artifact() {
-    local name="$1" url="$2" tag="$3"
+    local name="$1" url="$2" tag="$3" api_url="${4:-}"
     local zip_file="${TMP_DIR}/${tag}.zip"
     local extract_dir="${TMP_DIR}/${tag}-extracted"
-    local candidate
+    local candidate downloaded=false
 
     PKG=""
     info "Using artifact: ${name}"
-    verbose "Download URL: ${url}"
-    info "Downloading ${name}..."
-    if ! download_file "$url" "$zip_file"; then
-        warn "Failed to download ${name}."
-        return 1
+    if [[ -n "$api_url" && -n "${GH_TOKEN:-}" ]]; then
+        verbose "GitHub API download URL: ${api_url}"
+        info "Downloading ${name}..."
+        if download_file "$api_url" "$zip_file" "$GH_TOKEN"; then
+            downloaded=true
+        else
+            warn "GitHub API download failed for ${name}; trying nightly.link..."
+        fi
+    fi
+    if [ "$downloaded" = false ]; then
+        verbose "Download URL: ${url}"
+        info "Downloading ${name}..."
+        if ! download_file "$url" "$zip_file"; then
+            warn "Failed to download ${name}."
+            return 1
+        fi
     fi
     ok "Download complete: ${zip_file}"
     if [[ ! -s "$zip_file" ]]; then
@@ -932,9 +956,11 @@ install_macos() {
 
             # ─── Resolve matching artifacts ─────────────────────────
             ARTIFACT_NAMES=()
+            ARTIFACT_IDS=()
             EXACT_ARTIFACT="${CSOUND7_MACOS_ARTIFACT:-}"
             if [[ -n "$EXACT_ARTIFACT" ]]; then
                 ARTIFACT_NAMES=("$EXACT_ARTIFACT")
+                ARTIFACT_IDS=("")
             else
                 ARTIFACTS_URL="https://api.github.com/repos/${REPO}/actions/runs/${RUN_ID}/artifacts?per_page=100"
                 verbose "Artifacts URL: ${ARTIFACTS_URL}"
@@ -942,18 +968,20 @@ install_macos() {
                     warn "Failed to list the artifacts of run ${RUN_ID}."
                     continue
                 fi
-                while IFS= read -r name; do
+                while IFS=$'\t' read -r artifact_id artifact_name; do
                     # intentional glob match against the artifact name
                     # shellcheck disable=SC2254
-                    case "$name" in
+                    case "$artifact_name" in
                         $ARTIFACT_GLOB)
-                            ARTIFACT_NAMES+=("$name")
+                            ARTIFACT_NAMES+=("$artifact_name")
+                            ARTIFACT_IDS+=("$artifact_id")
                             ;;
                     esac
                 done < <(awk '
+                    /^      "id":/ { a = $2; gsub(/[",]/, "", a) }
                     /^      "name":/ { n = $0; sub(/^[^"]*"name": "/, "", n); sub(/",?$/, "", n) }
                     /^      "expired":/ { e = $0; sub(/^[^"]*"expired": /, "", e); sub(/,?$/, "", e)
-                                          if (e == "false") print n }
+                                          if (e == "false") print a "\t" n }
                 ' "$TMP_DIR/artifacts-${RUN_ID}.json")
                 if (( ${#ARTIFACT_NAMES[@]} == 0 )); then
                     warn "No artifact matching '${ARTIFACT_GLOB}' was found in run ${RUN_ID}."
@@ -961,13 +989,18 @@ install_macos() {
                 fi
             fi
 
-            # ─── Download and validate candidates via nightly.link ──
-            # GitHub Actions artifacts cannot be downloaded anonymously, so the
-            # archive is fetched through the nightly.link mirror.
+            # ─── Download and validate candidates ───────────────────
+            # Prefer the authenticated GitHub API; nightly.link is a fallback
+            # for unauthenticated runs (or when the token cannot download).
             for i in "${!ARTIFACT_NAMES[@]}"; do
                 ARTIFACT_NAME="${ARTIFACT_NAMES[$i]}"
+                ARTIFACT_ID="${ARTIFACT_IDS[$i]}"
                 DOWNLOAD_URL="https://nightly.link/${REPO}/actions/runs/${RUN_ID}/${ARTIFACT_NAME}.zip"
-                if try_macos_artifact "$ARTIFACT_NAME" "$DOWNLOAD_URL" "macos-${RUN_ID}-${i}"; then
+                API_URL=""
+                if [[ -n "$ARTIFACT_ID" ]]; then
+                    API_URL="https://api.github.com/repos/${REPO}/actions/artifacts/${ARTIFACT_ID}/zip"
+                fi
+                if try_macos_artifact "$ARTIFACT_NAME" "$DOWNLOAD_URL" "macos-${RUN_ID}-${i}" "$API_URL"; then
                     FOUND_PKG=true
                     break
                 fi
@@ -980,8 +1013,8 @@ install_macos() {
         done
 
         if [ "$FOUND_PKG" != true ]; then
-            error "No .pkg was found in any artifact matching '${ARTIFACT_GLOB}'."
-            error "The downloaded artifact may be empty, corrupted, or missing a .pkg."
+            error "No usable macOS .pkg artifact was found matching '${ARTIFACT_GLOB}'."
+            error "Downloads may have failed, or the artifact may be empty, corrupted, or missing a .pkg."
             exit 1
         fi
     fi
