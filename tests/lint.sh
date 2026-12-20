@@ -249,6 +249,152 @@ EOF
         fail "quiet mode still prints the installer banner"
     fi
     grep -q 'Csound 7 installed to' "$root/quiet.out" || fail "quiet mode did not print the completion line"
+
+    # --release is accepted on Linux with a note and uses the normal portable path.
+    if ! env -i HOME="$root/home-release" PATH="$fake:/usr/bin:/bin" \
+        FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
+        SHELL=/bin/bash TERM=dumb \
+        bash getcsound.sh --user -y --no-risset --release > "$root/release.out" 2>&1; then
+        cat "$root/release.out" >&2
+        fail "Linux --release install smoke test failed"
+    fi
+    grep -q 'Note: --release has no effect on Linux; the portable release is always used.' "$root/release.out" \
+        || fail "Linux --release did not print the no-effect note"
+    [[ -x "$root/home-release/.local/csound/csound" ]] \
+        || fail "Linux --release did not install csound"
+}
+
+# run_macos_release_smoke -> exercises the macOS --release path on Linux using
+# fake uname/sudo/curl/ditto. Checks both the default latest release lookup and
+# a pinned CSOUND7_RELEASE_TAG, and verifies that the workflow run API is not
+# queried when --release is given.
+run_macos_release_smoke() {
+    local root="$WORK/macos-release-$RANDOM"
+    local fake="$root/fake" home="$root/home" fixtures="$root/fixtures"
+    local record latest_out pinned_home pinned_record pinned_out
+    mkdir -p "$fake" "$home" "$fixtures/pkg-latest" "$fixtures/pkg-pinned"
+
+    printf 'pkg\n' > "$fixtures/pkg-latest/Csound7-7.1.0-universal.pkg"
+    ( cd "$fixtures/pkg-latest" && zip -qr "$fixtures/latest.zip" Csound7-7.1.0-universal.pkg )
+    printf 'pkg\n' > "$fixtures/pkg-pinned/Csound7-7.2.0-universal.pkg"
+    ( cd "$fixtures/pkg-pinned" && zip -qr "$fixtures/pinned.zip" Csound7-7.2.0-universal.pkg )
+
+    cat > "$fixtures/release-latest.json" <<'EOF'
+{
+  "tag_name": "v7.1.0",
+  "name": "Csound 7.1.0"
+}
+EOF
+    cat > "$fixtures/release-pinned.json" <<'EOF'
+{
+  "tag_name": "v7.2.0",
+  "name": "Csound 7.2.0"
+}
+EOF
+
+    cat > "$fake/uname" <<'EOF'
+#!/usr/bin/env bash
+echo Darwin
+EOF
+    cat > "$fake/sudo" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    # Fake ditto: `ditto -x -k SRC DEST` extracts with unzip.
+    cat > "$fake/ditto" <<'EOF'
+#!/usr/bin/env bash
+while (($#)); do
+    case "$1" in
+        -x|-k) shift ;;
+        *) break ;;
+    esac
+done
+unzip -q "$1" -d "$2"
+EOF
+    cat > "$fake/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""; url=""; auth=""
+while (($#)); do
+    case "$1" in
+        -o) out="$2"; shift 2 ;;
+        -H) auth="$2"; shift 2 ;;
+        -*) shift ;;
+        *) url="$1"; shift ;;
+    esac
+done
+printf '%s %s\n' "$auth" "$url" >> "$RECORD"
+case "$url" in
+    'https://api.github.com/repos/csound/csound/releases/latest')
+        cp "$FIXTURES/release-latest.json" "$out" ;;
+    'https://api.github.com/repos/csound/csound/releases/tags/v7.2.0')
+        cp "$FIXTURES/release-pinned.json" "$out" ;;
+    'https://github.com/csound/csound/releases/download/v7.1.0/csound-macos-v7.1.0.zip')
+        cp "$FIXTURES/latest.zip" "$out" ;;
+    'https://github.com/csound/csound/releases/download/v7.2.0/csound-macos-v7.2.0.zip')
+        cp "$FIXTURES/pinned.zip" "$out" ;;
+    *) echo "unexpected curl URL: $url" >&2; exit 1 ;;
+esac
+EOF
+    chmod +x "$fake/uname" "$fake/sudo" "$fake/ditto" "$fake/curl"
+
+    record="$root/curl-latest.log"
+    latest_out="$root/latest.out"
+    if ! env -i HOME="$home" PATH="$fake:/usr/bin:/bin" \
+        RECORD="$record" FIXTURES="$fixtures" GH_TOKEN=releasetoken \
+        SHELL=/bin/bash TERM=dumb \
+        setsid bash getcsound.sh --release --no-risset > "$latest_out" 2>&1 </dev/null; then
+        cat "$latest_out" >&2
+        fail "macOS --release smoke test failed"
+    fi
+
+    grep -q 'Looking for the latest release of csound/csound...' "$latest_out" \
+        || fail "macOS --release did not query the latest release"
+    grep -q 'Using release: v7.1.0' "$latest_out" \
+        || fail "macOS --release did not use the release tag"
+    grep -q 'Using artifact: csound-macos-v7.1.0.zip' "$latest_out" \
+        || fail "macOS --release did not select csound-macos-<tag>.zip"
+    grep -q 'Package: Csound7-7.1.0-universal.pkg' "$latest_out" \
+        || fail "macOS --release did not locate the .pkg in the release asset"
+    grep -q 'Csound installed successfully.' "$latest_out" \
+        || fail "macOS --release install did not complete"
+    grep -q 'Bearer releasetoken https://api.github.com/repos/csound/csound/releases/latest' "$record" \
+        || fail "macOS --release did not authenticate the release API query"
+    grep -q '^ https://github.com/csound/csound/releases/download/v7.1.0/csound-macos-v7.1.0.zip$' "$record" \
+        || fail "macOS --release did not download the release asset"
+    if grep -q '/actions/' "$record"; then
+        fail "macOS --release must not query workflow runs or artifacts"
+    fi
+
+    pinned_home="$root/home-pinned"
+    pinned_record="$root/curl-pinned.log"
+    pinned_out="$root/pinned.out"
+    mkdir -p "$pinned_home"
+    if ! env -i HOME="$pinned_home" PATH="$fake:/usr/bin:/bin" \
+        RECORD="$pinned_record" FIXTURES="$fixtures" GH_TOKEN=releasetoken \
+        CSOUND7_RELEASE_TAG=v7.2.0 \
+        SHELL=/bin/bash TERM=dumb \
+        setsid bash getcsound.sh --release --no-risset > "$pinned_out" 2>&1 </dev/null; then
+        cat "$pinned_out" >&2
+        fail "macOS --release with CSOUND7_RELEASE_TAG failed"
+    fi
+
+    grep -q 'Looking for release v7.2.0 of csound/csound...' "$pinned_out" \
+        || fail "macOS --release did not query the pinned release tag"
+    grep -q 'Using release: v7.2.0' "$pinned_out" \
+        || fail "macOS --release did not use the pinned release tag"
+    grep -q 'Using artifact: csound-macos-v7.2.0.zip' "$pinned_out" \
+        || fail "macOS --release did not select the pinned release asset"
+    grep -q 'Package: Csound7-7.2.0-universal.pkg' "$pinned_out" \
+        || fail "macOS --release did not locate the .pkg in the pinned release asset"
+    grep -q 'Csound installed successfully.' "$pinned_out" \
+        || fail "macOS --release with CSOUND7_RELEASE_TAG did not complete"
+    grep -q 'Bearer releasetoken https://api.github.com/repos/csound/csound/releases/tags/v7.2.0' "$pinned_record" \
+        || fail "macOS --release did not query the pinned release API URL"
+    grep -q '^ https://github.com/csound/csound/releases/download/v7.2.0/csound-macos-v7.2.0.zip$' "$pinned_record" \
+        || fail "macOS --release did not download the pinned release asset"
+    if grep -q '/actions/' "$pinned_record"; then
+        fail "macOS --release with CSOUND7_RELEASE_TAG must not query workflow runs"
+    fi
 }
 
 # run_macos_artifact_fallback_smoke -> exercises macOS artifact selection and
@@ -393,6 +539,8 @@ EOF
 if command -v setsid >/dev/null 2>&1; then
     echo "== macOS artifact validation and fallback =="
     run_macos_artifact_fallback_smoke
+    echo "== macOS --release (latest and pinned tag) =="
+    run_macos_release_smoke
 else
     echo "   skipped: setsid not available to detach from the terminal"
 fi
