@@ -48,7 +48,9 @@ $ScriptPath = (Resolve-Path -LiteralPath './getcsound.ps1').Path
 if ($parseErrors.Count -gt 0) { Fail 'getcsound.ps1 has syntax errors' }
 
 # --- Help lists the expected options -------------------------------
-$help = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath --help 2>&1
+# Join the lines first: -notmatch on an array filters it instead of returning
+# a boolean, so the check would be truthy for any line lacking the option.
+$help = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath --help 2>&1) -join "`n"
 if ($help -notmatch '--verbose') { Fail 'getcsound.ps1 --help does not mention --verbose' }
 if ($help -notmatch '--quiet') { Fail 'getcsound.ps1 --help does not mention --quiet' }
 
