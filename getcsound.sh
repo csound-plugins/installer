@@ -497,6 +497,14 @@ run_portable_installer() {
         INSTALL_MODE="$INSTALL_MODE_ARG"
     fi
 
+    # ─── Check for an existing Csound installation ────────────────
+    # Do this before asking whether to install for the user or system-wide.
+    if [ "$AUTO_YES" != true ] && [[ -t 0 ]]; then
+        if ! confirm_existing_csound "$DOWNLOADED_VERSION"; then
+            exit 0
+        fi
+    fi
+
     # ─── Choose installation mode ─────────────────────────────────
     header ""
     header "═══════════════════════════════════════════════════════"
@@ -514,13 +522,6 @@ run_portable_installer() {
         INSTALL_MODE="system"
     elif [ -z "${INSTALL_MODE:-}" ]; then
         INSTALL_MODE=$(ask_choice "Installation mode")
-    fi
-
-    # ─── Check for an existing Csound installation ────────────────
-    if [ "$AUTO_YES" != true ] && [[ -t 0 ]]; then
-        if ! confirm_existing_csound "$DOWNLOADED_VERSION"; then
-            exit 0
-        fi
     fi
 
     # ─── System-wide installation ─────────────────────────────────

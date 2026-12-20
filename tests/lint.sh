@@ -459,12 +459,14 @@ esac
 EOF
     chmod +x "$fake/uname" "$fake/curl"
 
+    # Decline without passing --user/--system: the existing-installation
+    # confirmation must appear before the installation-mode question.
     local out
     out=$(printf 'n\n' | env -i HOME="$home" \
         PATH="$installed/bin:$fake:/usr/bin:/bin" \
         FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
         SHELL=/bin/bash TERM=dumb \
-        script -qec "bash getcsound.sh --user --no-risset" /dev/null 2>&1)
+        script -qec "bash getcsound.sh --no-risset" /dev/null 2>&1)
 
     grep -q "Csound is already installed at $installed/bin/csound (version 7.0.0)" <<<"$out" \
         || fail "existing Csound path/version was not reported"
@@ -472,6 +474,9 @@ EOF
         || fail "installed and downloaded versions were not compared"
     grep -q 'Continue and overwrite it?' <<<"$out" \
         || fail "confirmation prompt was not shown"
+    if grep -q 'Installation mode' <<<"$out"; then
+        fail "installation mode was asked before the existing-installation check"
+    fi
     [[ ! -e "$home/.local/csound/csound" ]] \
         || fail "install continued after the user declined"
 
