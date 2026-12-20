@@ -53,8 +53,7 @@ Usage: getcsound.sh [OPTIONS]
 Options:
   --help       Show this help without downloading anything.
   --release    Install the installer published with the latest GitHub release
-               instead of the latest successful csound_builds workflow run
-               (macOS; Linux always installs from a release).
+               instead of the latest successful csound_builds workflow run.
   --verbose    Show download URLs, debug information, and checksums (Linux).
   --no-risset  Do not install risset and do not ask about it
   -y           Non-interactive: do not prompt; install csound (defaults to a
@@ -245,6 +244,123 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
+# ─── Existing Csound detection ─────────────────────────────────────
+# csound_version_from_binary BIN
+#
+# Print the Csound version reported by `BIN --version` (e.g. 7.1.0), or
+# "unknown" when it cannot be determined.
+csound_version_from_binary() {
+    local bin="$1" output version
+    output=$("$bin" --version 2>&1 || true)
+    version=$(printf '%s\n' "$output" \
+        | sed -n 's/.*[Cc]sound version \([^ ]*\).*/\1/p' \
+        | sed -n '1p')
+    printf '%s' "${version:-unknown}"
+}
+
+# macos_downloaded_version PKG_PATH ARTIFACT_NAME
+#
+# Determine the version of the downloaded macOS package from its file name,
+# with the workflow artifact name and release tag as fallbacks.
+macos_downloaded_version() {
+    local pkg_path="$1" artifact_name="$2"
+    local pkg_name version
+    pkg_name=$(basename "$pkg_path")
+    case "$pkg_name" in
+        *-universal.pkg)
+            version=${pkg_name%-universal.pkg}
+            version=$(printf '%s' "$version" | sed 's/^[^0-9]*//')
+            if [[ -n "$version" ]]; then
+                printf '%s' "$version"
+                return
+            fi
+            ;;
+    esac
+    case "$artifact_name" in
+        csound-*-*-macosx)
+            version=${artifact_name#csound-}
+            version=${version%-macosx}
+            version=${version%-*}
+            printf '%s' "$version"
+            return
+            ;;
+    esac
+    if [[ -n "${RELEASE_TAG:-}" && "${RELEASE_TAG:-}" != "latest" ]]; then
+        printf '%s' "${RELEASE_TAG#v}"
+        return
+    fi
+    printf 'unknown'
+}
+
+# confirm_existing_csound DOWNLOADED_VERSION
+#
+# In interactive mode, detect an existing Csound installation (in PATH or the
+# standard platform install locations), report where it is and how its version
+# compares with the downloaded version, and ask for confirmation before
+# overwriting it. Sets EXISTING_CSOUND_FOUND. Returns 1 when the user cancels.
+confirm_existing_csound() {
+    local downloaded_version="${1:-unknown}"
+    local path version seen installed_any first_path
+    installed_any=false
+    first_path=""
+    seen=$'\n'
+
+    EXISTING_CSOUND_FOUND=false
+    while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        [[ -f "$path" && -x "$path" ]] || continue
+        case "$seen" in
+            *$'\n'"$path"$'\n'*) continue ;;
+        esac
+        seen="${seen}${path}"$'\n'
+        installed_any=true
+        if [[ -z "$first_path" ]]; then
+            first_path="$path"
+        fi
+        version=$(csound_version_from_binary "$path")
+        warn "Csound is already installed at ${path} (version ${version})."
+        if [[ -n "$downloaded_version" && "$downloaded_version" != "unknown" ]]; then
+            if [[ "$version" == "unknown" ]]; then
+                info "Downloaded version: ${downloaded_version}."
+            elif [[ "$version" == "$downloaded_version" ]]; then
+                info "The installed version matches the downloaded version (${downloaded_version})."
+            else
+                warn "The installed version (${version}) differs from the downloaded version (${downloaded_version})."
+            fi
+        fi
+    done < <(
+        if command_exists csound; then
+            command -v csound
+        fi
+        case "${OS:-}" in
+            Darwin)
+                printf '%s\n' \
+                    /Applications/Csound/csound \
+                    /usr/local/bin/csound \
+                    /opt/homebrew/bin/csound
+                ;;
+            Linux)
+                printf '%s\n' \
+                    /usr/local/bin/csound \
+                    /usr/bin/csound \
+                    "$HOME/.local/csound/csound"
+                ;;
+        esac
+    )
+
+    if [ "$installed_any" = true ]; then
+        EXISTING_CSOUND_FOUND=true
+        if [ "$AUTO_YES" = true ] || [[ ! -t 0 ]]; then
+            return 0
+        fi
+        if ! ask_yes_no "Csound is already installed at ${first_path}. Continue and overwrite it?"; then
+            info "Installation cancelled."
+            return 1
+        fi
+    fi
+    return 0
+}
+
 # ─── risset installation ───────────────────────────────────────────
 install_risset() {
     # risset is a python package, installed via uv
@@ -373,6 +489,8 @@ run_portable_installer() {
         exit 1
     fi
 
+    DOWNLOADED_VERSION=$(csound_version_from_binary "$CSOUND_BIN")
+    EXISTING_CSOUND_FOUND=false
     debug "Source directory: $source_dir"
 
     if [ -n "$INSTALL_MODE_ARG" ]; then
@@ -399,16 +517,8 @@ run_portable_installer() {
     fi
 
     # ─── Check for an existing Csound installation ────────────────
-    if command_exists csound; then
-        EXISTING_CSOUND=$(command -v csound)
-        USER_CSOUND="$USER_CSOUND_PATH/csound"
-
-        warn "csound is already available at $EXISTING_CSOUND"
-
-        if [ "$INSTALL_MODE" = "user" ] && [ "$EXISTING_CSOUND" = "$USER_CSOUND" ]; then
-            info "The existing csound is the user-local installation target."
-        elif ! ask_yes_no "A new installation might conflict with the existing csound. Proceed?"; then
-            info "Installation cancelled."
+    if [ "$AUTO_YES" != true ] && [[ -t 0 ]]; then
+        if ! confirm_existing_csound "$DOWNLOADED_VERSION"; then
             exit 0
         fi
     fi
@@ -453,7 +563,7 @@ run_portable_installer() {
             CONFLICT=true
         fi
 
-        if [ "$CONFLICT" = true ]; then
+        if [ "$CONFLICT" = true ] && [ "$EXISTING_CSOUND_FOUND" != true ]; then
             if ! ask_yes_no "One or more target files/directories already exist. Overwrite?"; then
                 info "Installation cancelled."
                 exit 0
@@ -536,7 +646,7 @@ run_portable_installer() {
             CONFLICT=true
         fi
 
-        if [ "$CONFLICT" = true ]; then
+        if [ "$CONFLICT" = true ] && [ "$EXISTING_CSOUND_FOUND" != true ]; then
             if ! ask_yes_no "One or more target directories already exist. Overwrite?"; then
                 info "Installation cancelled."
                 exit 0
@@ -855,8 +965,8 @@ install_macos() {
 
     # With -y no prompts are shown, so a terminal is not required. Otherwise
     # reconnect stdin to the terminal (e.g. when executed via curl | bash) so
-    # that the risset prompt can read from it.
-    if [[ ! -t 0 ]] && [ "$AUTO_YES" != true ] && [ "$RISSET" != "no" ]; then
+    # that the existing-Csound and risset prompts can read from it.
+    if [[ ! -t 0 ]] && [ "$AUTO_YES" != true ]; then
         if (exec 3<>/dev/tty) 2>/dev/null; then
             exec < /dev/tty
         fi
@@ -1020,6 +1130,13 @@ install_macos() {
     fi
 
     info "Package: $(basename "$PKG")"
+
+    DOWNLOADED_VERSION=$(macos_downloaded_version "$PKG" "$ARTIFACT_NAME")
+    if [ "$AUTO_YES" != true ] && [[ -t 0 ]]; then
+        if ! confirm_existing_csound "$DOWNLOADED_VERSION"; then
+            exit 0
+        fi
+    fi
 
     # ─── Install ────────────────────────────────────────────────────
     if ((SUDO_NONINTERACTIVE)); then

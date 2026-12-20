@@ -397,7 +397,104 @@ else
     echo "   skipped: setsid not available to detach from the terminal"
 fi
 
+# run_linux_existing_prompt_test -> runs the Linux installer interactively
+# under a pseudo-terminal with a fake existing Csound installation. It checks
+# that the installer reports the existing path/version, compares it with the
+# downloaded version, and requires confirmation.
+run_linux_existing_prompt_test() {
+    local root="$WORK/linux-prompt-$RANDOM"
+    local src="$root/src" fake="$root/fake" zipdir="$root/zip"
+    local installed="$root/installed" home="$root/home"
+    mkdir -p "$src/plugins" "$fake" "$zipdir" "$installed/bin" "$home"
+
+    # Downloaded portable archive reports version 7.1.0.
+    cat > "$src/csound" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+    echo '--Csound version 7.1.0 (double samples) Jan  1 2026'
+else
+    echo csound
+fi
+EOF
+    chmod +x "$src/csound"
+    printf 'x' > "$src/libcsound64.so.7.0"
+    printf 'x' > "$src/plugins/portable.so"
+    ( cd "$src" && zip -qr "$zipdir/asset.zip" . )
+    sha256sum "$zipdir/asset.zip" | awk '{print $1"  csound7-linux-x86_64.zip"}' > "$zipdir/asset.zip.sha256"
+
+    # Existing Csound in PATH reports an older version 7.0.0.
+    cat > "$installed/bin/csound" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+    echo '--Csound version 7.0.0 (double samples) Jan  1 2026'
+else
+    echo csound
+fi
+EOF
+    chmod +x "$installed/bin/csound"
+
+    cat > "$fake/uname" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+    -s) echo Linux ;;
+    -m) echo x86_64 ;;
+    *)  echo Linux ;;
+esac
+EOF
+    cat > "$fake/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""; url=""
+while (($#)); do
+    case "$1" in
+        -o) out="$2"; shift 2 ;;
+        -*) shift ;;
+        *)  url="$1"; shift ;;
+    esac
+done
+case "$url" in
+    *.sha256) cp "$FAKE_SHA" "$out" ;;
+    *.zip)    cp "$FAKE_ZIP" "$out" ;;
+    *) echo "unexpected curl URL: $url" >&2; exit 1 ;;
+esac
+EOF
+    chmod +x "$fake/uname" "$fake/curl"
+
+    local out
+    out=$(printf 'n\n' | env -i HOME="$home" \
+        PATH="$installed/bin:$fake:/usr/bin:/bin" \
+        FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
+        SHELL=/bin/bash TERM=dumb \
+        script -qec "bash getcsound.sh --user --no-risset" /dev/null 2>&1)
+
+    grep -q "Csound is already installed at $installed/bin/csound (version 7.0.0)" <<<"$out" \
+        || fail "existing Csound path/version was not reported"
+    grep -q 'The installed version (7.0.0) differs from the downloaded version (7.1.0)' <<<"$out" \
+        || fail "installed and downloaded versions were not compared"
+    grep -q 'Continue and overwrite it?' <<<"$out" \
+        || fail "confirmation prompt was not shown"
+    [[ ! -e "$home/.local/csound/csound" ]] \
+        || fail "install continued after the user declined"
+
+    # Confirming lets the installation proceed.
+    home="$root/home-yes"
+    mkdir -p "$home"
+    out=$(printf 'y\n' | env -i HOME="$home" \
+        PATH="$installed/bin:$fake:/usr/bin:/bin" \
+        FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
+        SHELL=/bin/bash TERM=dumb \
+        script -qec "bash getcsound.sh --user --no-risset" /dev/null 2>&1)
+    [[ -x "$home/.local/csound/csound" ]] \
+        || fail "install did not proceed after confirmation"
+}
+
 echo "== Linux install (user-local, non-interactive) =="
 run_linux_install_smoke
+
+if command -v script >/dev/null 2>&1; then
+    echo "== Linux interactive existing-Csound prompt =="
+    run_linux_existing_prompt_test
+else
+    echo "   skipped: script not available to provide a pseudo-terminal"
+fi
 
 echo "lint tests OK"

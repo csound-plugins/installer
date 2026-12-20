@@ -84,6 +84,15 @@ while ($i -lt $args.Count) {
 # --verbose takes precedence if both --quiet and --verbose are given
 if ($VerboseOutput) { $Quiet = $false }
 
+# Interactive mode means no -y and an attached console (not redirected input).
+$InteractiveMode = -not $AutoYes
+if ($InteractiveMode) {
+    try {
+        if ([Console]::IsInputRedirected) { $InteractiveMode = $false }
+    } catch { }
+    if (-not [Environment]::UserInteractive) { $InteractiveMode = $false }
+}
+
 # --- Retry policy --------------------------------------------------
 # Transient failures (dropped connections, brief GitHub or nightly.link
 # throttling) are retried a few times with a linearly increasing delay.
@@ -278,6 +287,78 @@ function Test-IsAdmin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-InstalledCsoundPaths {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $cmd = Get-Command csound -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($cmd) {
+        $p = $cmd.Path
+        if (-not $p) { $p = $cmd.Source }
+        if ($p) { $candidates.Add($p) }
+    }
+    $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    if ($programFiles) {
+        $candidates.Add((Join-Path $programFiles 'Csound7\bin\csound.exe'))
+    }
+
+    $seen = @{}
+    $found = New-Object System.Collections.Generic.List[string]
+    foreach ($candidate in $candidates) {
+        if (-not $candidate) { continue }
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        $key = $candidate.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        $found.Add($candidate)
+    }
+    return $found
+}
+
+function Get-ExecutableCsoundVersion {
+    param([string]$ExePath)
+    try {
+        $out = & $ExePath --version 2>&1
+        $text = ($out | Out-String)
+        if ($text -match 'Csound version\s+(\S+)') { return $Matches[1] }
+    } catch { }
+    return $null
+}
+
+function Get-DownloadedCsoundVersion {
+    param([string]$InstallerName, [string]$ArtifactName)
+    if ($InstallerName -match '^Csound7-windows_x86_64-(.+)-[0-9]+\.exe$') {
+        return $Matches[1]
+    }
+    if ($ArtifactName -match '^Csound_x64-(.+)[.-][0-9]+-windows-installer$') {
+        return $Matches[1]
+    }
+    return $null
+}
+
+function Confirm-ExistingCsound {
+    param([string]$DownloadedVersion)
+    $installed = @(Get-InstalledCsoundPaths)
+    if ($installed.Count -eq 0) { return $true }
+
+    foreach ($path in $installed) {
+        $version = Get-ExecutableCsoundVersion -ExePath $path
+        $shown = if ($version) { $version } else { 'unknown' }
+        Write-Host "Warning: Csound is already installed at $path (version $shown)."
+        if ($DownloadedVersion) {
+            if (-not $version) {
+                Write-Host "Downloaded version: $DownloadedVersion."
+            } elseif ($version -eq $DownloadedVersion) {
+                Write-Host "The installed version matches the downloaded version ($DownloadedVersion)."
+            } else {
+                Write-Host "The installed version ($version) differs from the downloaded version ($DownloadedVersion)."
+            }
+        }
+    }
+
+    if ($AutoYes) { return $true }
+    return (Read-YesNo "Csound is already installed at $($installed[0]). Continue and overwrite it?")
 }
 
 # --- Handle --help -------------------------------------------------
@@ -485,6 +566,15 @@ try {
         exit 1
     }
     Write-Info "Installer: $($Installer.Name)"
+
+    # --- Check for an existing installation (interactive) ----------
+    $DownloadedVersion = Get-DownloadedCsoundVersion -InstallerName $Installer.Name -ArtifactName $ArtifactName
+    if ($InteractiveMode) {
+        if (-not (Confirm-ExistingCsound -DownloadedVersion $DownloadedVersion)) {
+            Write-Info 'Installation cancelled.'
+            exit 0
+        }
+    }
 
     # --- Install ---------------------------------------------------
     # The Inno Setup package installs machine-wide, so run it elevated. When

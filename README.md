@@ -114,10 +114,13 @@ Linux always installs from the latest build, so `--release` has no effect there.
 2. Downloads the release asset.
 3. Downloads the matching SHA-256 checksum file.
 4. Verifies the archive's checksum before extracting it.
-5. Installs the extracted distribution, either system-wide (`/usr/local`,
+5. In interactive mode, detects an existing Csound installation (in `PATH` or
+   standard locations), reports its path and version, compares it with the
+   downloaded version, and asks for confirmation before overwriting it.
+6. Installs the extracted distribution, either system-wide (`/usr/local`,
    requires `sudo`) or user-local (`~/.local`), and updates the shell `PATH`
    for user-local installs.
-6. Optionally installs risset.
+7. Optionally installs risset.
 
 ### macOS
 
@@ -130,8 +133,12 @@ Linux always installs from the latest build, so `--release` has no effect there.
 4. Checks that the downloaded archive is non-empty, extracts it, and verifies
    that it contains a `.pkg`. If not, it tries other matching artifacts, and
    then older successful workflow runs.
-5. Installs the `.pkg` with `sudo installer -pkg ... -target /`.
-6. Optionally installs risset.
+5. In interactive mode, detects an existing Csound installation (in `PATH`,
+   `/Applications/Csound/csound`, `/usr/local/bin` or Homebrew), reports its
+   path and version, compares it with the downloaded version, and asks for
+   confirmation before overwriting it.
+6. Installs the `.pkg` with `sudo installer -pkg ... -target /`.
+7. Optionally installs risset.
 
 With `--release`, steps 1-3 are replaced by downloading
 `csound-macos-<tag>.zip` from the latest `csound/csound` release.
@@ -149,8 +156,12 @@ runners), no terminal is required and the installer runs non-interactively.
 3. Selects the artifact matching `Csound_x64-*-windows-installer`.
 4. Downloads it through the anonymous [nightly.link](https://nightly.link)
    mirror (GitHub Actions artifacts require authentication otherwise).
-5. Extracts the `.exe` and runs it elevated, silently, adding Csound to `PATH`.
-6. Optionally installs risset.
+5. Extracts the `.exe`. In interactive mode, detects an existing Csound
+   installation (in `PATH` or `%ProgramFiles%\Csound7`), reports its path and
+   version, compares it with the downloaded version, and asks for confirmation
+   before overwriting it.
+6. Runs the installer elevated, silently, adding Csound to `PATH`.
+7. Optionally installs risset.
 
 With `--release`, steps 2-4 are replaced by downloading
 `csound-windows-<tag>.zip` from the latest `csound/csound` release.
