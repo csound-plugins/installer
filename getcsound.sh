@@ -333,13 +333,13 @@ confirm_existing_csound() {
             command -v csound
         fi
         case "${OS:-}" in
-            Darwin)
+            (Darwin)
                 printf '%s\n' \
                     /Applications/Csound/csound \
                     /usr/local/bin/csound \
                     /opt/homebrew/bin/csound
                 ;;
-            Linux)
+            (Linux)
                 printf '%s\n' \
                     /usr/local/bin/csound \
                     /usr/bin/csound \
