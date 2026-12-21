@@ -3,10 +3,9 @@
 A small bootstrapping script that downloads the Csound 7 release for the
 current platform and installs it:
 
-- On **Linux** it downloads the portable release from the
-  [csound-plugins/csound-plugins](https://github.com/csound-plugins/csound-plugins)
+- On **Linux** it downloads the portable release from [csound/csound](https://github.com/csound/csound)
   GitHub repository, verifies its SHA-256 checksum, and installs it directly
-  (system-wide or user-local, optionally with risset).
+  (system-wide or user-local).
 - On **macOS** it downloads the official `.pkg` installer built by the
   `csound_builds` workflow of the [csound/csound](https://github.com/csound/csound)
   repository (branch `develop`, which corresponds to Csound 7) and installs it
@@ -15,25 +14,20 @@ current platform and installs it:
   installer built by the same `csound_builds` workflow and runs it, using the
   `curl.exe` bundled with Windows. Windows on ARM64 is not supported yet.
 
-The shell script is uploaded to the csound-plugins site as
-`csound-plugins.github.io/getcsound.sh`; the PowerShell script as
-`csound-plugins.github.io/getcsound.ps1`.
+The scripts are hosted in csoundqt.github.io
 
 ## Quick install 
 
 ### Linux
 
 ```bash
-curl -fsSL https://csound-plugins.github.io/getcsound.sh | bash
+curl -fsSL https://csoundqt.github.io/getcsound.sh | bash
 ```
 
 ### macOS
 
-The `.pkg` is installed with `sudo`, so run this from a terminal to let `sudo`
-prompt for your password:
-
 ```bash
-curl -fsSL https://csound-plugins.github.io/getcsound.sh | bash
+curl -fsSL https://csoundqt.github.io/getcsound.sh | bash
 ```
 
 When `sudo` is configured to run without a password (passwordless `sudo`, as on
@@ -46,14 +40,14 @@ and prints the exact archive URL before downloading it.
 To show the checksum-file URL and the expected and calculated SHA-256 checksums:
 
 ```bash
-curl -fsSL https://csound-plugins.github.io/getcsound.sh | bash -s -- --verbose
+curl -fsSL https://csoundqt.github.io/getcsound.sh | bash -s -- --verbose
 ```
 
 Use `--help` to display the available options, including the Linux
 installation options, without downloading anything:
 
 ```bash
-curl -fsSL https://csound-plugins.github.io/getcsound.sh | bash -s -- --help
+curl -fsSL https://csoundqt.github.io/getcsound.sh | bash -s -- --help
 ```
 
 ### Windows
@@ -67,40 +61,36 @@ rights. Run this from a PowerShell session (a UAC prompt will appear unless the
 session is already elevated):
 
 ```powershell
-irm https://csound-plugins.github.io/getcsound.ps1 | iex
+irm https://csoundqt.github.io/getcsound.ps1 | iex
 ```
 
 To show the download URLs and other diagnostics:
 
 ```powershell
-& ([scriptblock]::Create((irm https://csound-plugins.github.io/getcsound.ps1))) --verbose
+& ([scriptblock]::Create((irm https://csoundqt.github.io/getcsound.ps1))) --verbose
 ```
 
 `--verbose` belongs to the bootstrap script. To pass extra flags to the Inno
 Setup installer instead, separate them with `--`:
 
 ```powershell
-& ([scriptblock]::Create((irm https://csound-plugins.github.io/getcsound.ps1))) -- /SILENT
+& ([scriptblock]::Create((irm https://csoundqt.github.io/getcsound.ps1))) -- /SILENT
 ```
 
 ### Choosing what to install
 
 Use `--help` to display the available options without downloading anything.
-`--no-risset` skips the risset package manager: by
-default you are asked interactively, or it is installed non-interactively with
-`-y`. `--quiet` prints only essential information; on Linux, `--user` /
-`--system` choose the installation mode.
 
 By default macOS and Windows install the latest successful `csound_builds`
 workflow artifact. Pass `--release` to install the installer published with the
 latest GitHub release instead:
 
 ```bash
-curl -fsSL https://csound-plugins.github.io/getcsound.sh | bash -s -- --release
+curl -fsSL https://csoundqt.github.io/getcsound.sh | bash -s -- --release
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://csound-plugins.github.io/getcsound.ps1))) --release
+& ([scriptblock]::Create((irm https://csoundqt.github.io/getcsound.ps1))) --release
 ```
 
 Linux always installs from the latest build, so `--release` has no effect there. Set
@@ -120,7 +110,6 @@ Linux always installs from the latest build, so `--release` has no effect there.
 6. Installs the extracted distribution, either system-wide (`/usr/local`,
    requires `sudo`) or user-local (`~/.local`), and updates the shell `PATH`
    for user-local installs.
-7. Optionally installs risset.
 
 ### macOS
 
@@ -138,7 +127,6 @@ Linux always installs from the latest build, so `--release` has no effect there.
    path and version, compares it with the downloaded version, and asks for
    confirmation before overwriting it.
 6. Installs the `.pkg` with `sudo installer -pkg ... -target /`.
-7. Optionally installs risset.
 
 With `--release`, steps 1-3 are replaced by downloading
 `csound-macos-<tag>.zip` from the latest `csound/csound` release.
@@ -161,7 +149,7 @@ runners), no terminal is required and the installer runs non-interactively.
    version, compares it with the downloaded version, and asks for confirmation
    before overwriting it.
 6. Runs the installer elevated, silently, adding Csound to `PATH`.
-7. Optionally installs risset.
+
 
 With `--release`, steps 2-4 are replaced by downloading
 `csound-windows-<tag>.zip` from the latest `csound/csound` release.
@@ -201,7 +189,6 @@ on Linux, macOS and Windows:
 
 | Option | Description |
 |--------|-------------|
-| `--no-risset` | Do not install risset and do not ask about it. |
 | `-y` | Non-interactive: do not prompt; install Csound and risset. On Linux this also selects a system-wide installation. Pass `--no-risset` to skip risset. |
 | `--quiet` | Only print essential information (warnings, errors, and a final completion message). |
 
@@ -213,29 +200,3 @@ The shell script additionally accepts the following Linux installation options
 | `--user` | Install for the current user only (`~/.local`). |
 | `--system` | Install system-wide (`/usr/local`, requires `sudo`). |
 
-## Requirements
-
-### Linux
-
-- `curl`
-- `unzip`
-- `mktemp`
-- `sha256sum` or `shasum`
-- `patchelf` and `sudo` (or root) for a system-wide installation
-
-An interactive terminal session is required for the interactive prompts. Pass
-`-y` to run non-interactively (no terminal needed).
-
-### macOS
-
-Only tools that ship with macOS are used (`curl`, `mktemp`, `ditto`,
-`installer`), plus `sudo`. An interactive terminal session is required so that
-`sudo` can prompt for the password, unless passwordless `sudo` is configured.
-
-### Windows
-
-- Windows 11 or later (x86_64).
-- Windows PowerShell 5.1 or later (works with PowerShell 7 as well).
-- `curl.exe`, which is bundled with Windows 11 and later.
-- Administrator rights, since the installer writes to `%ProgramFiles%` and
-  machine-wide environment variables. A UAC prompt is shown when needed.
