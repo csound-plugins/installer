@@ -738,12 +738,6 @@ run_portable_installer() {
 # ═══════════════════════════════════════════════════════════════════
 # Csound 7 Portable Linux - One-line installer
 #
-# SAFER USAGE (recommended):
-#   curl -fsSL -o install-csound7-linux.sh \
-#       https://csound-plugins.github.io/getcsound.sh
-#   # Read the script, then run it:
-#   bash ./getcsound.sh
-#
 # One-line usage (convenient, but inspects nothing before execution):
 #   curl -fsSL https://csound-plugins.github.io/getcsound.sh | bash
 
@@ -781,9 +775,12 @@ install_linux() {
             exit 1
             ;;
     esac
-
-    REPO="${CSOUND7_REPO:-csound-plugins/csound-plugins}"
-    TAG="${CSOUND7_TAG:-latest}"
+	# https://github.com/CsoundQt/CsoundQt/releases/download/csound-portable-latest/csound7-linux-x86_64.zip    	
+	REPO="${CSOUND7_REPO:-CsoundQt/CsoundQt}"
+	TAG="${CSOUND7_TAG:-csound-portable-latest}"
+    # REPO="${CSOUND7_REPO:-csound-plugins/csound-plugins}"
+    # TAG="${CSOUND7_TAG:-latest}"
+	
     ASSET="${CSOUND7_ASSET:-csound7-linux-${ARCH_SUFFIX}.zip}"
     CHECKSUM_ASSET="${ASSET}.sha256"
     if [ "$TAG" = "latest" ]; then
