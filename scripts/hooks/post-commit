@@ -6,7 +6,9 @@ REPO_DIR="$(git rev-parse --show-toplevel)"
 # Only sync when the installer scripts changed in the commit.
 if ! git diff-tree --no-commit-id --name-only -r HEAD \
     | grep -qE '^getcsound\.(sh|ps1)$'; then
+    echo "post-commit: getcsound.* unchanged, skipping sync" >&2
     exit 0
 fi
 
+echo "post-commit: installer scripts changed, running sync" >&2
 exec "$REPO_DIR/scripts/sync.sh"
