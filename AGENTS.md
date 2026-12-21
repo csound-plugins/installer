@@ -5,17 +5,10 @@
 `getcsound.sh` and `getcsound.ps1` here are the canonical scripts. Every other
 copy is a generated mirror and must be kept byte-identical to these files:
 
-- `~/dev/python/libcsound/libcsound/data/getcsound.sh`
-- `~/dev/python/libcsound/libcsound/data/getcsound.ps1`
-- `~/dev/forks/csound-plugins.github.io/docs/` (published site)
+- `~/dev/forks/csoundqt.github.io/docs/` (published site)
 
 **Edit the scripts here, never in the mirrors.** `scripts/sync.sh` copies both
-files to the mirrors and then deploys/pushes the site (`mkdocs gh-deploy` +
-`git push`), so run it only when a deploy is actually intended; otherwise just
-copy the two files to the libcsound `data/` directory.
-
-`libcsound` itself (the Python package) must know nothing about GitHub tokens
-or CI. All installer/token/CI logic lives in these scripts.
+files to the mirrors and then deploys/pushes the site
 
 `scripts/hooks/post-commit` runs `scripts/sync.sh` after a commit that changes
 `getcsound.sh` or `getcsound.ps1`. Activate it with `scripts/install-hooks.sh`
