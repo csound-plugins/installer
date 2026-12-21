@@ -227,7 +227,7 @@ EOF
     if ! env -i HOME="$home" PATH="$fake:/usr/bin:/bin" \
         FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
         SHELL=/bin/bash TERM=dumb \
-        bash getcsound.sh --user -y --no-risset > "$root/out" 2>&1; then
+        bash getcsound.sh --user -y > "$root/out" 2>&1; then
         cat "$root/out" >&2
         fail "Linux install smoke test failed"
     fi
@@ -241,7 +241,7 @@ EOF
     if ! env -i HOME="$root/home-quiet" PATH="$fake:/usr/bin:/bin" \
         FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
         SHELL=/bin/bash TERM=dumb \
-        bash getcsound.sh --user -y --no-risset --quiet > "$root/quiet.out" 2>&1; then
+        bash getcsound.sh --user -y --quiet > "$root/quiet.out" 2>&1; then
         cat "$root/quiet.out" >&2
         fail "Linux quiet install smoke test failed"
     fi
@@ -254,7 +254,7 @@ EOF
     if ! env -i HOME="$root/home-release" PATH="$fake:/usr/bin:/bin" \
         FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
         SHELL=/bin/bash TERM=dumb \
-        bash getcsound.sh --user -y --no-risset --release > "$root/release.out" 2>&1; then
+        bash getcsound.sh --user -y --release > "$root/release.out" 2>&1; then
         cat "$root/release.out" >&2
         fail "Linux --release install smoke test failed"
     fi
@@ -342,7 +342,7 @@ EOF
     if ! env -i HOME="$home" PATH="$fake:/usr/bin:/bin" \
         RECORD="$record" FIXTURES="$fixtures" GH_TOKEN=releasetoken \
         SHELL=/bin/bash TERM=dumb \
-        setsid bash getcsound.sh --release --no-risset > "$latest_out" 2>&1 </dev/null; then
+        setsid bash getcsound.sh --release > "$latest_out" 2>&1 </dev/null; then
         cat "$latest_out" >&2
         fail "macOS --release smoke test failed"
     fi
@@ -373,7 +373,7 @@ EOF
         RECORD="$pinned_record" FIXTURES="$fixtures" GH_TOKEN=releasetoken \
         CSOUND7_RELEASE_TAG=v7.2.0 \
         SHELL=/bin/bash TERM=dumb \
-        setsid bash getcsound.sh --release --no-risset > "$pinned_out" 2>&1 </dev/null; then
+        setsid bash getcsound.sh --release > "$pinned_out" 2>&1 </dev/null; then
         cat "$pinned_out" >&2
         fail "macOS --release with CSOUND7_RELEASE_TAG failed"
     fi
@@ -514,7 +514,7 @@ EOF
     if ! env -i HOME="$home" PATH="$fake:/usr/bin:/bin" \
         RECORD="$record" FIXTURES="$fixtures" GH_TOKEN=testtoken \
         SHELL=/bin/bash TERM=dumb \
-        setsid bash getcsound.sh --no-risset > "$out" 2>&1 </dev/null; then
+        setsid bash getcsound.sh > "$out" 2>&1 </dev/null; then
         cat "$out" >&2
         fail "macOS artifact fallback smoke test failed"
     fi
@@ -614,7 +614,7 @@ EOF
         PATH="$installed/bin:$fake:/usr/bin:/bin" \
         FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
         SHELL=/bin/bash TERM=dumb \
-        script -qec "bash getcsound.sh --no-risset" /dev/null 2>&1)
+        script -qec "bash getcsound.sh" /dev/null 2>&1)
 
     grep -q "Csound is already installed at $installed/bin/csound (version 7.0.0)" <<<"$out" \
         || fail "existing Csound path/version was not reported"
@@ -635,7 +635,7 @@ EOF
         PATH="$installed/bin:$fake:/usr/bin:/bin" \
         FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
         SHELL=/bin/bash TERM=dumb \
-        script -qec "bash getcsound.sh --user --no-risset" /dev/null 2>&1)
+        script -qec "bash getcsound.sh --user" /dev/null 2>&1)
     [[ -x "$home/.local/csound/csound" ]] \
         || fail "install did not proceed after confirmation"
 }

@@ -38,10 +38,7 @@
     Only print essential information. Also --quiet.
 
 .PARAMETER Yes
-    Non-interactive: do not prompt; install Csound and risset. Also -y.
-
-.PARAMETER NoRisset
-    Do not install risset and do not ask about it. Also --no-risset.
+    Non-interactive: do not prompt. Also -y.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -55,7 +52,6 @@ $UseRelease = $false
 $VerboseOutput = $false
 $Quiet = $false
 $AutoYes = $false
-$NoRisset = $false
 $InstallerArgs = New-Object System.Collections.Generic.List[string]
 
 $i = 0
@@ -66,7 +62,6 @@ while ($i -lt $args.Count) {
         { $_ -in '--release', '-release' }       { $UseRelease = $true }
         { $_ -in '--verbose', '-verbose' }       { $VerboseOutput = $true }
         { $_ -in '--quiet', '-quiet' }           { $Quiet = $true }
-        { $_ -in '--no-risset', '-no-risset' }   { $NoRisset = $true }
         { $_ -in '-y', '--yes', '-yes' }         { $AutoYes = $true }
         '--' {
             $i++
@@ -111,9 +106,7 @@ Options:
   --verbose    Show the download URLs and other diagnostic information.
   --quiet      Only print essential information (warnings, errors, and a
                final completion message).
-  --no-risset  Do not install risset and do not ask about it.
-  -y           Non-interactive: do not prompt; install Csound and risset.
-               Pass --no-risset to skip risset.
+  -y           Non-interactive: do not prompt.
 
 Arguments after -- are passed unchanged to the Inno Setup installer.
 
@@ -168,37 +161,6 @@ function Read-YesNo {
         if ($response -match '^\s*$' -or $response -match '^\s*[Nn]') { return $false }
         Write-Host 'Please answer yes or no.'
     }
-}
-
-function Install-Risset {
-    # risset is a python package, installed via uv (mirrors getcsound.sh).
-    if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-        Write-Info 'uv is not installed, installing it first...'
-        try {
-            Invoke-RestMethod https://astral.sh/uv/install.ps1 | Invoke-Expression
-        } catch {
-            Write-Err 'Failed to install uv.'
-            Write-Err $_.Exception.Message
-            return
-        }
-        # The installer places uv in %USERPROFILE%\.local\bin; make it available
-        # in this session.
-        $uvBin = Join-Path $env:USERPROFILE '.local\bin'
-        if (Test-Path -LiteralPath $uvBin) { $env:Path = "$uvBin;$env:Path" }
-        if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-            Write-Err 'uv installation failed.'
-            return
-        }
-        Write-Info "uv installed: $(& uv --version)"
-    }
-    Write-Info 'Installing risset...'
-    & uv tool install risset
-    if ($LASTEXITCODE -ne 0) {
-        Write-Err 'risset installation failed. You can retry later with: uv tool install risset'
-        return
-    }
-    Write-Info 'risset installed. Run ''risset --help'' to get started.'
-    Write-Info 'To uninstall risset later: uv tool uninstall risset'
 }
 
 function Get-PlatformArch {
@@ -614,18 +576,6 @@ try {
         Write-Info "Binary: $CsoundExe"
     } else {
         Write-Host "Note: $CsoundExe was not found; a custom install directory may have been used."
-    }
-
-    # --- Optional: install risset ----------------------------------
-    if (-not $Quiet) { Write-Host '' }
-    if (Get-Command risset -ErrorAction SilentlyContinue) {
-        Write-Info 'risset is already available; skipping installation.'
-    } elseif ($NoRisset) {
-        Write-VerboseLine 'Skipping risset installation (--no-risset).'
-    } elseif ($AutoYes) {
-        Install-Risset
-    } elseif (Read-YesNo 'Install risset (csound package manager)?') {
-        Install-Risset
     }
 
     if ($Quiet) {

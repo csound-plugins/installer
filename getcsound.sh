@@ -42,7 +42,6 @@ USE_RELEASE=0
 INSTALL_MODE_ARG=""
 AUTO_YES=false
 QUIET=false
-RISSET=""    # "" = ask interactively / install non-interactively, "no" = skip
 USER_CSOUND_PATH="$HOME/.local/csound"
 USER_PLUGINS_DIR="$HOME/.local/lib/csound/7.0/plugins64"
 
@@ -55,9 +54,8 @@ Options:
   --release    Install the installer published with the latest GitHub release
                instead of the latest successful csound_builds workflow run.
   --verbose    Show download URLs, debug information, and checksums (Linux).
-  --no-risset  Do not install risset and do not ask about it
   -y           Non-interactive: do not prompt; install csound (defaults to a
-               system installation) and risset. Pass --no-risset to skip risset.
+               system installation).
   --quiet      Only output essential information (warnings, errors, and a
                final completion message)
 
@@ -83,9 +81,6 @@ while (($#)); do
             ;;
         --system)
             INSTALL_MODE_ARG="system"
-            ;;
-        --no-risset)
-            RISSET="no"
             ;;
         -y)
             AUTO_YES=true
@@ -359,50 +354,6 @@ confirm_existing_csound() {
         fi
     fi
     return 0
-}
-
-# ─── risset installation ───────────────────────────────────────────
-install_risset() {
-    # risset is a python package, installed via uv
-    if ! command_exists uv; then
-        info "uv is not installed, installing it first..."
-        if ! command_exists curl; then
-            error "curl is required to install uv but is not installed."
-            error "Please install curl, or install uv manually: https://docs.astral.sh/uv/"
-            return 1
-        fi
-        curl -LsSf https://astral.sh/uv/install.sh | sh
-        # Make uv available in this session (the installer puts it in ~/.local/bin)
-        export PATH="$HOME/.local/bin:$PATH"
-        if ! command_exists uv; then
-            error "uv installation failed."
-            return 1
-        fi
-        ok "uv installed: $(uv --version)"
-    fi
-    info "Installing risset..."
-    uv tool install risset
-    ok "risset installed. Run 'risset --help' to get started."
-    info "To uninstall risset later: uv tool uninstall risset"
-}
-
-# maybe_install_risset
-#
-# Offer to install risset unless it is already available, unless --no-risset was
-# given, or unless the user declines the interactive prompt. In non-interactive
-# mode (with -y, or when no terminal is attached) risset is installed without
-# asking. Shared by the Linux and macOS install paths.
-maybe_install_risset() {
-    [ "$QUIET" = true ] || echo ""
-    if command_exists risset; then
-        info "risset is already available at $(command -v risset); skipping installation."
-    elif [ "$RISSET" = "no" ]; then
-        debug "Skipping risset installation (--no-risset)."
-    elif [ "$AUTO_YES" = true ] || [ ! -t 0 ]; then
-        install_risset || warn "risset installation failed. You can retry later with: uv tool install risset"
-    elif ask_yes_no "Install risset (csound package manager)?"; then
-        install_risset || warn "risset installation failed. You can retry later with: uv tool install risset"
-    fi
 }
 
 # ─── Detect shell ──────────────────────────────────────────────────
@@ -726,9 +677,6 @@ run_portable_installer() {
 
     fi
 
-    # ─── Optional: install risset ─────────────────────────────────
-    maybe_install_risset
-
     # ─── Final status ─────────────────────────────────────────────
     if [ "$QUIET" = true ]; then
         result "Csound 7 installed to $INSTALLED_LOCATION"
@@ -963,7 +911,7 @@ install_macos() {
 
     # With -y no prompts are shown, so a terminal is not required. Otherwise
     # reconnect stdin to the terminal (e.g. when executed via curl | bash) so
-    # that the existing-Csound and risset prompts can read from it.
+    # that the existing-Csound prompt can read from it.
     if [[ ! -t 0 ]] && [ "$AUTO_YES" != true ]; then
         if (exec 3<>/dev/tty) 2>/dev/null; then
             exec < /dev/tty
@@ -1144,9 +1092,6 @@ install_macos() {
     fi
     "${SUDO[@]}" /usr/sbin/installer -pkg "$PKG" -target /
     ok "Csound installed successfully."
-
-    # ─── Optional: install risset ─────────────────────────────────
-    maybe_install_risset
 
     if [ "$QUIET" = true ]; then
         result "Csound 7 installed successfully."

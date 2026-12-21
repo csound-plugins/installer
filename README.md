@@ -189,7 +189,7 @@ on Linux, macOS and Windows:
 
 | Option | Description |
 |--------|-------------|
-| `-y` | Non-interactive: do not prompt; install Csound and risset. On Linux this also selects a system-wide installation. Pass `--no-risset` to skip risset. |
+| `-y` | Non-interactive: do not prompt. On Linux this also selects a system-wide installation. |
 | `--quiet` | Only print essential information (warnings, errors, and a final completion message). |
 
 The shell script additionally accepts the following Linux installation options

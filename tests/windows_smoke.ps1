@@ -56,7 +56,7 @@ if ($help -notmatch '--quiet') { Fail 'getcsound.ps1 --help does not mention --q
 
 # --- Run the installer (under Windows PowerShell 5.1) --------------
 # -y makes this explicitly non-interactive and avoids prompts.
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath -y --no-risset > $Log 2>&1
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ScriptPath -y > $Log 2>&1
 $rc = $LASTEXITCODE
 Save-Artifact $Log 'install.log'
 if ($rc -ne 0) { Fail "getcsound.ps1 exited with $rc" }
