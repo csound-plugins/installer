@@ -9,6 +9,5 @@ cp "$REPO_DIR/getcsound.sh"  "$SITE_DIR/docs"
 cp "$REPO_DIR/getcsound.ps1" "$SITE_DIR/docs"
 
 cd "$SITE_DIR"
-mkdocs gh-deploy
-git cm "update installers"
+git cm "Update installer"
 git push
