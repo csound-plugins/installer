@@ -17,6 +17,10 @@ copy the two files to the libcsound `data/` directory.
 `libcsound` itself (the Python package) must know nothing about GitHub tokens
 or CI. All installer/token/CI logic lives in these scripts.
 
+`scripts/hooks/post-commit` runs `scripts/sync.sh` after a commit that changes
+`getcsound.sh` or `getcsound.ps1`. Activate it with `scripts/install-hooks.sh`
+(sets `core.hooksPath` to `scripts/hooks`).
+
 ## Authentication
 
 The scripts resolve a GitHub API token from `CSOUND7_GH_TOKEN`, `GH_TOKEN` or

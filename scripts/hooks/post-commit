@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="$(git rev-parse --show-toplevel)"
+
+# Only sync when the installer scripts changed in the commit.
+if ! git diff-tree --no-commit-id --name-only -r HEAD \
+    | grep -qE '^getcsound\.(sh|ps1)$'; then
+    exit 0
+fi
+
+exec "$REPO_DIR/scripts/sync.sh"
