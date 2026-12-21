@@ -739,7 +739,7 @@ run_portable_installer() {
 # Csound 7 Portable Linux - One-line installer
 #
 # One-line usage (convenient, but inspects nothing before execution):
-#   curl -fsSL https://csound-plugins.github.io/getcsound.sh | bash
+#   curl -fsSL https://csoundqt.github.io/getcsound.sh | bash
 
 install_linux() {
     require_command curl

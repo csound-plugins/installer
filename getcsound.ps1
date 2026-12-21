@@ -17,7 +17,7 @@
 
     SAFER USAGE (recommended):
         Invoke-WebRequest -OutFile getcsound.ps1 `
-            https://csound-plugins.github.io/getcsound.ps1
+            https://csoundqt.github.io/getcsound.ps1
         # Read the script, then run it:
         .\getcsound.ps1
 
