@@ -293,6 +293,25 @@ EOF
     [[ $(grep -Fxc -- "$expected_path" "$manual_home/.bashrc") -eq 1 ]] \
         || fail "installer duplicated an existing manual PATH entry"
 
+    # A symlinked shell config must be updated through the link, not replaced.
+    symlink_home="$root/home-symlink"
+    mkdir -p "$symlink_home/dotfiles"
+    printf '# dotfiles bashrc\n' > "$symlink_home/dotfiles/bashrc"
+    ln -s "$symlink_home/dotfiles/bashrc" "$symlink_home/.bashrc"
+    if ! env -i HOME="$symlink_home" PATH="$fake:/usr/bin:/bin" \
+        FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
+        SHELL=/bin/bash TERM=dumb \
+        bash getcsound.sh --user -y > "$root/out-symlink" 2>&1; then
+        cat "$root/out-symlink" >&2
+        fail "Linux symlinked config install smoke test failed"
+    fi
+    [[ -L "$symlink_home/.bashrc" ]] \
+        || fail "installer replaced a symlinked shell config with a regular file"
+    grep -q '# dotfiles bashrc' "$symlink_home/dotfiles/bashrc" \
+        || fail "symlinked shell config target was not preserved"
+    grep -Fxq '# Added by Csound 7 installer' "$symlink_home/dotfiles/bashrc" \
+        || fail "symlinked shell config target was not updated"
+
     # The quiet mode must suppress the install chatter but keep one completion line.
     if ! env -i HOME="$root/home-quiet" PATH="$fake:/usr/bin:/bin" \
         FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \

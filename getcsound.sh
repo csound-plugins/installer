@@ -436,7 +436,10 @@ remove_path_from_config() {
         }
         END { printf "%s", pending }
     ' "$rc_file" > "$tmp_file"
-    mv "$tmp_file" "$rc_file"
+    # Write through the original path so a symlinked shell config stays a
+    # symlink (moving the temp file over it would replace the link).
+    cat "$tmp_file" > "$rc_file"
+    rm -f "$tmp_file"
 }
 
 # Update the shell config with the Csound path entry. Avoid adding a notice
