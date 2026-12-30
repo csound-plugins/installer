@@ -237,6 +237,62 @@ EOF
     [[ -f "$home/.local/lib/csound/7.0/plugins64/portable.so" ]] || fail "plugins were not installed"
     grep -q '# Added by Csound 7 installer' "$home/.bashrc" || fail "PATH was not added to the shell config"
 
+    # Re-running the installer must not pile up duplicate notices or PATH lines.
+    if ! env -i HOME="$home" PATH="$fake:/usr/bin:/bin" \
+        FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
+        SHELL=/bin/bash TERM=dumb \
+        bash getcsound.sh --user -y > "$root/out-again" 2>&1; then
+        cat "$root/out-again" >&2
+        fail "Linux repeated install smoke test failed"
+    fi
+    [[ $(grep -c '# Added by Csound 7 installer' "$home/.bashrc") -eq 1 ]] \
+        || fail "repeated install duplicated the shell config notice"
+    expected_path="export PATH=\"$home/.local/csound:\$PATH\""
+    [[ $(grep -Fxc -- "$expected_path" "$home/.bashrc") -eq 1 ]] \
+        || fail "repeated install duplicated the PATH entry"
+
+    # Existing legacy duplicate notices in fish config are cleaned up.
+    fish_home="$root/home-fish"
+    mkdir -p "$fish_home/.config/fish"
+    printf 'set -gx EDITOR vim\n' > "$fish_home/.config/fish/config.fish"
+    for _ in 1 2 3; do
+        printf '\n# Added by Csound 7 installer\n' >> "$fish_home/.config/fish/config.fish"
+    done
+    printf 'fish_add_path --global %s/.local/csound\n' "$fish_home" \
+        >> "$fish_home/.config/fish/config.fish"
+    if ! env -i HOME="$fish_home" PATH="$fake:/usr/bin:/bin" \
+        FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
+        SHELL=/usr/bin/fish TERM=dumb \
+        bash getcsound.sh --user -y > "$root/out-fish" 2>&1; then
+        cat "$root/out-fish" >&2
+        fail "Linux fish install smoke test failed"
+    fi
+    [[ $(grep -c '# Added by Csound 7 installer' "$fish_home/.config/fish/config.fish") -eq 1 ]] \
+        || fail "legacy duplicate notices were not cleaned up in fish config"
+    [[ $(grep -c 'fish_add_path --global' "$fish_home/.config/fish/config.fish") -eq 1 ]] \
+        || fail "fish PATH entry was duplicated"
+    grep -q 'set -gx EDITOR vim' "$fish_home/.config/fish/config.fish" \
+        || fail "unrelated shell config lines were removed"
+
+    # If the PATH entry is already present without an installer notice, do not
+    # add a duplicate notice.
+    manual_home="$root/home-manual"
+    mkdir -p "$manual_home"
+    printf "export PATH=\"%s/.local/csound:\$PATH\"\n" "$manual_home" > "$manual_home/.bashrc"
+    if ! env -i HOME="$manual_home" PATH="$fake:/usr/bin:/bin" \
+        FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \
+        SHELL=/bin/bash TERM=dumb \
+        bash getcsound.sh --user -y > "$root/out-manual" 2>&1; then
+        cat "$root/out-manual" >&2
+        fail "Linux manual-PATH install smoke test failed"
+    fi
+    if grep -q '# Added by Csound 7 installer' "$manual_home/.bashrc"; then
+        fail "installer added a notice when the PATH entry was already present"
+    fi
+    expected_path="export PATH=\"$manual_home/.local/csound:\$PATH\""
+    [[ $(grep -Fxc -- "$expected_path" "$manual_home/.bashrc") -eq 1 ]] \
+        || fail "installer duplicated an existing manual PATH entry"
+
     # The quiet mode must suppress the install chatter but keep one completion line.
     if ! env -i HOME="$root/home-quiet" PATH="$fake:/usr/bin:/bin" \
         FAKE_ZIP="$zipdir/asset.zip" FAKE_SHA="$zipdir/asset.zip.sha256" \

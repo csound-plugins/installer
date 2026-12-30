@@ -402,18 +402,64 @@ path_config_for_shell() {
     esac
 }
 
-# Remove existing PATH entries for our directory from shell config
+CSOUND_PATH_MARKER="# Added by Csound 7 installer"
+
+# Remove existing PATH entries for our directory and any installer notices from
+# shell config. This also cleans up duplicate notices left by older versions
+# of the installer.
 remove_path_from_config() {
     local rc_file="$1" dir="$2" shell_name="$3"
     if [ ! -f "$rc_file" ]; then return; fi
-    case "$shell_name" in
-        fish)
-            sed -i.bak "/fish_add_path.*$(echo "$dir" | sed 's/[\/&]/\\&/g')/d" "$rc_file" && rm -f "$rc_file.bak"
-            ;;
-        *)
-            sed -i.bak "/$(echo "$dir" | sed 's/[\/&]/\\&/g')/d" "$rc_file" && rm -f "$rc_file.bak"
-            ;;
-    esac
+
+    local tmp_file="${rc_file}.csound-tmp.$$"
+    CSOUND_PATH_MARKER="$CSOUND_PATH_MARKER" CSOUND_PATH_DIR="$dir" \
+    CSOUND_SHELL="$shell_name" awk '
+        function is_installer_line(line) {
+            if (line == ENVIRON["CSOUND_PATH_MARKER"]) return 1
+            if (ENVIRON["CSOUND_SHELL"] == "fish") {
+                return line ~ /fish_add_path/ && index(line, ENVIRON["CSOUND_PATH_DIR"]) > 0
+            }
+            return line == "export PATH=\"" ENVIRON["CSOUND_PATH_DIR"] ":$PATH\""
+        }
+        {
+            if ($0 == "") {
+                pending = pending "\n"
+                next
+            }
+            if (is_installer_line($0)) {
+                pending = ""
+                next
+            }
+            printf "%s", pending
+            pending = ""
+            print
+        }
+        END { printf "%s", pending }
+    ' "$rc_file" > "$tmp_file"
+    mv "$tmp_file" "$rc_file"
+}
+
+# Update the shell config with the Csound path entry. Avoid adding a notice
+# when the path is already configured manually; otherwise keep exactly one
+# installer block even across repeated installs.
+update_path_in_config() {
+    local rc_file="$1" dir="$2" shell_name="$3"
+    local path_line
+    path_line=$(path_config_for_shell "$dir" "$shell_name")
+
+    if [ -f "$rc_file" ] \
+        && grep -Fxq -- "$path_line" "$rc_file" \
+        && ! grep -Fxq -- "$CSOUND_PATH_MARKER" "$rc_file"; then
+        return 0
+    fi
+
+    remove_path_from_config "$rc_file" "$dir" "$shell_name"
+
+    {
+        echo ""
+        echo "$CSOUND_PATH_MARKER"
+        echo "$path_line"
+    } >> "$rc_file"
 }
 
 # ═══════════════════════════════════════════════════════════════════
@@ -638,16 +684,7 @@ run_portable_installer() {
             mkdir -p "$(dirname "$SHELL_RC")"
         fi
 
-        PATH_LINE=$(path_config_for_shell "$INSTALL_DIR" "$SHELL_NAME")
-
-        # Remove old entries first to avoid duplicates
-        remove_path_from_config "$SHELL_RC" "$INSTALL_DIR" "$SHELL_NAME"
-
-        {
-            echo ""
-            echo "# Added by Csound 7 installer"
-            echo "$PATH_LINE"
-        } >> "$SHELL_RC"
+        update_path_in_config "$SHELL_RC" "$INSTALL_DIR" "$SHELL_NAME"
 
         ok "PATH updated in $SHELL_RC"
 
