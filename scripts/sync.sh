@@ -9,5 +9,6 @@ cp "$REPO_DIR/getcsound.sh"  "$SITE_DIR/docs"
 cp "$REPO_DIR/getcsound.ps1" "$SITE_DIR/docs"
 
 cd "$SITE_DIR"
-git cm "Update installer"
+git add docs/getcsound.*
+git commit -m "Update installer"
 git push

@@ -11,6 +11,8 @@ set -euo pipefail
 #
 # On macOS it downloads the official .pkg built by the csound_builds workflow
 # of csound/csound (branch develop) and installs it with the system installer.
+# 
+# Author: Eduardo Moguillansky
 # ═══════════════════════════════════════════════════════════════════
 
 # ─── Output helpers ────────────────────────────────────────────────
